@@ -269,9 +269,10 @@ function makeEngine({ failLoad = false } = {}) {
     TONEMAP_ACES: "aces",
     FILLMODE_NONE: "none",
     RESOLUTION_AUTO: "auto",
-    createGraphicsDevice: async () => ({
+    createGraphicsDevice: async (_canvas, deviceOptions) => ({
       deviceType: "webgl2",
       maxPixelRatio: 1,
+      requestedOptions: deviceOptions,
       destroy() {},
     }),
   };
@@ -523,6 +524,40 @@ test("a degenerate camera cannot be dragged into NaN", async () => {
 
 // The engine cache was keyed on nothing, so a second viewer pointed at a
 // different engine silently received the first one's and reported ready.
+// Asking for WebGPU without glslangUrl and twgslUrl makes PlayCanvas log a
+// TypeError on every mount before falling back — noise in somebody else's
+// console, on a page they did not write.
+test("WebGPU is not requested without the shader compilers it needs", async () => {
+  const hook = makeHook();
+  hook.mounted();
+  await settle();
+
+  const requested = hook.app.graphicsDevice.requestedOptions;
+
+  assert.deepEqual(requested.deviceTypes, ["webgl2"]);
+  assert.equal(requested.glslangUrl, undefined);
+});
+
+test("supplying both shader URLs opts WebGPU back in", async () => {
+  const hook = makeHook({ glslangUrl: "/a/glslang.js", twgslUrl: "/a/twgsl.js" });
+  hook.mounted();
+  await settle();
+
+  const requested = hook.app.graphicsDevice.requestedOptions;
+
+  assert.deepEqual(requested.deviceTypes, ["webgpu", "webgl2"]);
+  assert.equal(requested.glslangUrl, "/a/glslang.js");
+  assert.equal(requested.twgslUrl, "/a/twgsl.js");
+});
+
+test("one shader URL without the other does not request WebGPU", async () => {
+  const hook = makeHook({ glslangUrl: "/a/glslang.js" });
+  hook.mounted();
+  await settle();
+
+  assert.deepEqual(hook.app.graphicsDevice.requestedOptions.deviceTypes, ["webgl2"]);
+});
+
 test("a different engine URL is not served the first one's engine", async () => {
   const first = makeHook({ src: "/a.sog" });
   first.mounted();

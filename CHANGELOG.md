@@ -4,6 +4,27 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **WebGPU is no longer requested without the shader compilers it needs.**
+  PlayCanvas's WebGPU backend requires `glslangUrl` and `twgslUrl` — two
+  assets this package does not ship and cannot guess the location of. Asking
+  for it without them made the engine log a `TypeError` on **every mount**,
+  in every browser with a partial WebGPU stack, before quietly falling back
+  to WebGL2. It worked, and it was noise in someone else's console on a page
+  they did not write. WebGL2 is now the default; supply `:glslang_url` and
+  `:twgsl_url` to opt back in.
+
+### Documented
+
+- `app.start()` is deliberately never called — it would run PlayCanvas's own
+  tick loop alongside this one and render every frame twice. The consequence,
+  which was not written down anywhere, is that the engine's `framerender`
+  event never fires, so an LOD or octree splat would never stream. A plain
+  `.sog` is unaffected.
+
 ## [0.1.0] - 2026-08-21
 
 Initial release.

@@ -107,6 +107,18 @@ defmodule SplatViewer.Components do
     """
   )
 
+  attr(:glslang_url, :string,
+    default: nil,
+    doc: """
+    URL of PlayCanvas's `glslang` shader compiler. Supply this **and**
+    `:twgsl_url` to enable the WebGPU backend; without both, WebGL2 is used.
+    Asking for WebGPU without them makes the engine log an error on every
+    mount before falling back, so it is off by default.
+    """
+  )
+
+  attr(:twgsl_url, :string, default: nil, doc: "URL of PlayCanvas's `twgsl` shader compiler.")
+
   attr(:rest, :global)
 
   @spec splat_viewer(map()) :: Phoenix.LiveView.Rendered.t()
@@ -135,6 +147,8 @@ defmodule SplatViewer.Components do
       data-pause-offscreen={to_string(@pause_offscreen)}
       data-interactive={to_string(@interactive)}
       data-engine-url={@engine_url}
+      data-glslang-url={@glslang_url}
+      data-twgsl-url={@twgsl_url}
       {@rest}
     >
       <div data-splat-status role="status" aria-live="polite">

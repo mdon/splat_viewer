@@ -26,6 +26,13 @@
  * PlayCanvas is not bundled — it is 2 MB, and a hex package has no business
  * shipping that. It is imported at runtime from a URL the application
  * controls; see the README for wiring it to your own asset pipeline.
+ *
+ * `app.start()` is deliberately never called: it would run PlayCanvas's own
+ * tick loop alongside the one here, rendering every frame twice. The cost is
+ * that the engine's `framerender` event never fires, so the streaming an
+ * LOD or octree splat relies on never runs. A plain `.sog` is unaffected,
+ * which is what this package targets; a streaming format would need the
+ * engine's loop instead of this one.
  */
 
 const DEFAULT_ENGINE_URL = "/assets/playcanvas.mjs";
@@ -93,6 +100,14 @@ function expandHex(value) {
   return "#" + hex.slice(1).split("").map((c) => c + c).join("");
 }
 
+function webgpuOptions({ glslangUrl, twgslUrl }) {
+  if (glslangUrl && twgslUrl) {
+    return { deviceTypes: ["webgpu", "webgl2"], glslangUrl, twgslUrl };
+  }
+
+  return { deviceTypes: ["webgl2"] };
+}
+
 function parseCamera(el) {
   const raw = el.dataset.camera;
   if (!raw) return null;
@@ -148,6 +163,8 @@ const SplatViewer = {
       dprCap: numAttr(el, "dprCap", 2),
       pauseOffscreen: boolAttr(el, "pauseOffscreen", true),
       interactive: boolAttr(el, "interactive", true),
+      glslangUrl: el.dataset.glslangUrl || window.SPLAT_VIEWER_GLSLANG_URL,
+      twgslUrl: el.dataset.twgslUrl || window.SPLAT_VIEWER_TWGSL_URL,
     };
 
     const engineUrl =
@@ -202,8 +219,18 @@ const SplatViewer = {
 
     const app = new pc.AppBase(canvas);
 
+    // WebGL2 by default, not WebGPU.
+    //
+    // PlayCanvas's WebGPU backend needs `glslangUrl` and `twgslUrl` — two
+    // shader-compiler assets this package does not ship and has no business
+    // guessing the location of. Asking for WebGPU without them means every
+    // mount, in every browser with a partial WebGPU stack, logs a TypeError
+    // to the console before quietly falling back. It works, and it is noise
+    // in somebody else's console on a page they did not write.
+    //
+    // Supply both URLs to opt in; the order then puts WebGPU first.
     const device = await pc.createGraphicsDevice(canvas, {
-      deviceTypes: ["webgpu", "webgl2"],
+      ...webgpuOptions(options),
       antialias: false,
     });
 
