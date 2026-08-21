@@ -1,6 +1,6 @@
 {
   "name": "splat_viewer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "LiveView hook for displaying 3D Gaussian splats",
   "license": "MIT",
   "type": "module",
