@@ -138,15 +138,30 @@ class Vec3 {
   }
 }
 
+// Set by the AppBase constructor, exactly as the real engine does, so that
+// an entity built without an explicit app picks up whichever app was
+// constructed most recently — the bug that broke the first of two viewers on
+// a page.
+let currentApp = null;
+
 class StubEntity {
-  constructor(name) {
+  constructor(name, app) {
     this.name = name;
+    this.app = app || currentApp;
     this.position = new Vec3();
     this.lookedAt = null;
     this.children = [];
   }
   addComponent(type, options) {
-    this[type] = { ...options, instance: null };
+    // Mirrors the real engine closely enough to matter: a component added
+    // against an app whose systems are not ready comes back null.
+    if (!this.app || !this.app.systemsReady) {
+      this[type] = null;
+      return null;
+    }
+
+    this[type] = { ...options, instance: null, customAabb: this.customAabb };
+    return this[type];
   }
   addChild(child) {
     this.children.push(child);
@@ -181,7 +196,8 @@ function makeEngine({ failLoad = false } = {}) {
     AppBase: class {
       constructor(canvas) {
         this.canvas = canvas;
-        this.root = new StubEntity("root");
+        currentApp = this;
+        this.root = new StubEntity("root", this);
         this.assets = {
           added: [],
           add(asset) {
@@ -200,16 +216,39 @@ function makeEngine({ failLoad = false } = {}) {
         };
         this.destroyed = false;
       }
-      init() {}
+      init(options) {
+        this.graphicsDevice = options.graphicsDevice;
+        this.systemsReady = true;
+      }
       setCanvasFillMode() {}
       setCanvasResolution() {}
+      // Models the real AppBase#resizeCanvas: the arguments are **CSS**
+      // pixels, it sets canvas.style.width/height from them, and the backing
+      // store is those multiplied by the device's own maxPixelRatio.
+      //
+      // The previous stub just recorded the numbers, which is exactly why a
+      // test asserting "the device pixel ratio is capped" passed while the
+      // real engine was overflowing the container.
       resizeCanvas(w, h) {
         this.lastResize = { w, h };
+        this.canvas.style.width = w + "px";
+        this.canvas.style.height = h + "px";
+
+        const ratio = this.graphicsDevice ? this.graphicsDevice.maxPixelRatio : 1;
+        this.canvas.width = Math.round(w * ratio);
+        this.canvas.height = Math.round(h * ratio);
       }
       render() {
         engine.renders += 1;
       }
       destroy() {
+        // The real AppBase#destroy() starts with `this.graphicsDevice.canvas`,
+        // so destroying an app that was never init'd throws. The old stub
+        // could not, which hid a leak on teardown-during-load.
+        if (!this.graphicsDevice) {
+          throw new TypeError("Cannot read properties of undefined (reading 'canvas')");
+        }
+
         this.destroyed = true;
         engine.destroyed += 1;
       }
@@ -230,7 +269,11 @@ function makeEngine({ failLoad = false } = {}) {
     TONEMAP_ACES: "aces",
     FILLMODE_NONE: "none",
     RESOLUTION_AUTO: "auto",
-    createGraphicsDevice: async () => ({ destroy() {} }),
+    createGraphicsDevice: async () => ({
+      deviceType: "webgl2",
+      maxPixelRatio: 1,
+      destroy() {},
+    }),
   };
 }
 
@@ -238,17 +281,20 @@ function makeEngine({ failLoad = false } = {}) {
 
 let currentEngine = makeEngine();
 
+// A set per type, not one function per type. The previous stub silently
+// collapsed duplicates, so a test asserting "a visibilitychange listener
+// leaked" could not have detected two of them.
 globalThis.document = {
   visibilityState: "visible",
   createElement: (tag) => new StubElement(tag),
   addEventListener(type, fn) {
-    (this._l ??= {})[type] = fn;
+    ((this._l ??= {})[type] ??= new Set()).add(fn);
   },
-  removeEventListener(type) {
-    delete this._l?.[type];
+  removeEventListener(type, fn) {
+    this._l?.[type]?.delete(fn);
   },
   listenerCount() {
-    return Object.keys(this._l ?? {}).length;
+    return Object.values(this._l ?? {}).reduce((total, set) => total + set.size, 0);
   },
 };
 
@@ -334,6 +380,8 @@ function runFrame() {
 
 async function reset() {
   SplatViewer = await freshHook();
+  document._l = {};
+  document.visibilityState = "visible";
   currentEngine = makeEngine();
   globalThis.__ENGINE__ = currentEngine;
   engine.destroyed = 0;
@@ -359,7 +407,10 @@ test("mounting builds a canvas and reaches the ready state", async () => {
   assert.equal(hook.el.children[0].tagName, "CANVAS");
 });
 
-test("the loading status is removed once ready", async () => {
+// Hidden rather than removed. Removing it left nowhere for a later message
+// to go — the context-lost notice, a failed rebuild — and phx-update="ignore"
+// means LiveView will not put it back. The visitor got a silent grey box.
+test("the loading status is hidden once ready, not removed", async () => {
   const hook = makeHook();
   const status = new StubElement("div");
   status.dataset.splatStatus = "";
@@ -368,7 +419,123 @@ test("the loading status is removed once ready", async () => {
   hook.mounted();
   await settle();
 
-  assert.equal(status.parent, null, "the status element should be gone");
+  assert.notEqual(status.parent, null, "the status element must stay in the DOM");
+  assert.equal(status.hidden, true);
+  assert.equal(status.textContent, "");
+});
+
+test("a later message can still reach the status element", async () => {
+  const hook = makeHook();
+  const status = new StubElement("div");
+  status.dataset.splatStatus = "";
+  hook.el.appendChild(status);
+
+  hook.mounted();
+  await settle();
+
+  hook.canvas.dispatchEvent({ type: "webglcontextlost", preventDefault: () => {} });
+
+  assert.equal(status.hidden, false);
+  assert.match(status.textContent, /restoring/i);
+});
+
+// `new pc.Entity(name)` falls back to a module-global set by the most recent
+// AppBase constructor, so two viewers mounting in the same tick gave the
+// first one's entities to the second one's app — and addComponent returned
+// null against systems that did not exist yet.
+test("two viewers mounting together do not steal each other's app", async () => {
+  const a = makeHook({ src: "/a.sog" });
+  const b = makeHook({ src: "/b.sog" });
+
+  a.mounted();
+  b.mounted();
+  await settle();
+
+  assert.equal(a.el.dataset.splatState, "ready", "the first viewer failed");
+  assert.equal(b.el.dataset.splatState, "ready", "the second viewer failed");
+  assert.notEqual(a.app, b.app, "both viewers share one app");
+  assert.equal(a.camera.app, a.app, "the first viewer's camera belongs to the wrong app");
+  assert.equal(b.camera.app, b.app, "the second viewer's camera belongs to the wrong app");
+});
+
+// resizeCanvas takes CSS pixels and multiplies by the device's own ratio.
+// Passing it a DPR-multiplied number set the canvas's CSS size to the
+// backing-store number, so on a HiDPI screen the canvas overflowed a
+// container with overflow:hidden and showed a cropped corner.
+test("the canvas never grows past its container's CSS size", async () => {
+  const hook = makeHook({ dprCap: "2" });
+  hook.mounted();
+  await settle();
+
+  assert.equal(hook.canvas.style.width, "800px", "the canvas overflows its container");
+  assert.equal(hook.canvas.style.height, "450px");
+  // devicePixelRatio is 3 in this harness, capped at 2.
+  assert.equal(hook.app.graphicsDevice.maxPixelRatio, 2);
+  assert.equal(hook.canvas.width, 1600, "the backing store did not get the capped ratio");
+});
+
+// Writing canvas.width reallocates and clears the drawing buffer every time,
+// and a drag-resize fires the observer continuously.
+test("an unchanged size does not reallocate the drawing buffer", async () => {
+  const hook = makeHook();
+  hook.mounted();
+  await settle();
+
+  const before = hook.app.lastResize;
+  hook.app.lastResize = null;
+
+  observers.resize.forEach((o) => o.callback());
+  observers.resize.forEach((o) => o.callback());
+
+  assert.equal(hook.app.lastResize, null, "it resized despite nothing changing");
+  assert.notEqual(before, null);
+});
+
+// AppBase#destroy() reads graphicsDevice.canvas immediately, so an app stored
+// before init() throws — and the throw aborted teardown before the canvas
+// could be removed.
+test("teardown during load does not leak the canvas", async () => {
+  const hook = makeHook();
+  hook.mounted();
+  hook.destroyed();
+  await settle();
+
+  assert.equal(hook.canvas, null, "the canvas was left behind");
+  assert.equal(hook.el.children.filter((c) => c.tagName === "CANVAS").length, 0);
+});
+
+// A camera sitting exactly on its target has a radius of zero, and Math.min
+// and Math.max pass a NaN straight through — after which no drag or zoom
+// recovers it.
+test("a degenerate camera cannot be dragged into NaN", async () => {
+  const hook = makeHook({
+    camera: JSON.stringify({ position: [0, 0, 0], target: [0, 0, 0] }),
+  });
+  hook.mounted();
+  await settle();
+
+  hook.orbit(10, 10);
+  hook.zoom(1.1);
+
+  const { x, y, z } = hook.camera.getPosition();
+  assert.ok(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z), `got ${x},${y},${z}`);
+});
+
+// The engine cache was keyed on nothing, so a second viewer pointed at a
+// different engine silently received the first one's and reported ready.
+test("a different engine URL is not served the first one's engine", async () => {
+  const first = makeHook({ src: "/a.sog" });
+  first.mounted();
+  await settle();
+  assert.equal(first.el.dataset.splatState, "ready");
+
+  // A URL the harness's import shim resolves to nothing usable.
+  globalThis.__ENGINE__ = undefined;
+  const second = makeHook({ src: "/b.sog", engineUrl: "/missing-engine.mjs" });
+  second.mounted();
+  await settle();
+
+  assert.equal(second.el.dataset.splatState, "error", "it silently reused the cached engine");
 });
 
 // The claim the whole package rests on: navigating away must not leak a

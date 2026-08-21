@@ -64,6 +64,17 @@ defmodule SplatViewer.CameraTest do
       end
     end
 
+    # The viewer divides by the distance between them; zero gives a NaN that
+    # the clamps pass straight through, and one drag then puts the camera
+    # permanently nowhere.
+    test "a camera standing on its own target is refused" do
+      assert {:error, message} = Camera.new(%{position: [0, 0, 0], target: [0, 0, 0]})
+      assert message =~ "must differ"
+
+      assert {:error, _} = Camera.new(%{position: [1.5, 2, 3], target: [1.5, 2, 3]})
+      assert {:ok, _} = Camera.new(%{position: [0, 0, 1], target: [0, 0, 0]})
+    end
+
     test "a non-map is refused" do
       assert {:error, _} = Camera.new("nope")
       assert {:error, _} = Camera.new(nil)

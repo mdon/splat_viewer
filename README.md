@@ -130,9 +130,9 @@ phone. All of them are covered by the hook's own test suite, which runs under
 |---|---|---|
 | `src` | *required* | URL of the `.sog` (or `.ply`) |
 | `camera` | `nil` | starting viewpoint; falls back to framing the bounding box |
-| `height` | `"480px"` | CSS height; or use `class` with an aspect ratio |
+| `height` | `"480px"` | a CSS length; or use `class` with an aspect ratio |
 | `autorotate` | `false` | orbit until the visitor interacts, then stop for good |
-| `background` | `"#111318"` | CSS colour behind the splat |
+| `background` | `"#111318"` | hex colour behind the splat (`#rgb`/`#rgba`/`#rrggbb`/`#rrggbbaa`) |
 | `dpr_cap` | `2.0` | ceiling on device pixel ratio |
 | `pause_offscreen` | `true` | stop rendering when scrolled away or the tab is hidden |
 | `interactive` | `true` | orbit, pan and zoom |
@@ -140,6 +140,11 @@ phone. All of them are covered by the hook's own test suite, which runs under
 Options are validated in Elixir, not in the hook. A bad `:camera` raises at
 render time with a message naming what was wrong; the same mistake caught in
 JavaScript is a console warning nobody sees.
+
+`:background` takes hex only — deliberately narrower than CSS. The renderer
+reads it as hex digits, so a named colour would come out black and `rgb(...)`
+transparent, silently, while the element's own background showed what you
+asked for. Refusing them is better than the two disagreeing.
 
 ## Testing
 

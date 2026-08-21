@@ -39,13 +39,24 @@ defmodule SplatViewer.Camera do
   def new(map) when is_map(map) do
     with {:ok, position} <- vector(map, "position"),
          {:ok, target} <- vector(map, "target"),
-         {:ok, fov} <- fov(map) do
+         {:ok, fov} <- fov(map),
+         :ok <- check_distinct(position, target) do
       {:ok, %__MODULE__{position: position, target: target, fov: fov}}
     end
   end
 
   def new(other),
     do: {:error, "expected a map or a #{inspect(__MODULE__)}, got #{inspect(other)}"}
+
+  # A camera standing on its own target has no direction to look in and no
+  # radius to orbit around. The viewer divides by that radius, and the result
+  # is a NaN that neither `Math.min` nor `Math.max` filters out — so one drag
+  # puts the camera permanently nowhere.
+  defp check_distinct(same, same) do
+    {:error, "position and target must differ — a camera cannot look at where it already is"}
+  end
+
+  defp check_distinct(_position, _target), do: :ok
 
   @doc """
   Builds a camera, raising on anything invalid.

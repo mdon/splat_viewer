@@ -1,6 +1,8 @@
 defmodule SplatViewerTest do
   use ExUnit.Case, async: true
 
+  import Phoenix.LiveViewTest, only: [render_component: 2]
+
   describe "hook_path/0" do
     test "points at a file that exists in the package" do
       path = SplatViewer.hook_path()
@@ -30,11 +32,41 @@ defmodule SplatViewerTest do
       assert SplatViewer.engine_path() == "/assets/playcanvas.mjs"
     end
 
-    test "is configurable" do
+    # Asserting that the getter echoes the config was true while nothing read
+    # the getter — the config was documented in two places and wired to
+    # nothing, so only the JS global ever worked.
+    test "the configured path actually reaches the rendered element" do
       Application.put_env(:splat_viewer, :engine_path, "/vendor/pc.mjs")
       on_exit(fn -> Application.delete_env(:splat_viewer, :engine_path) end)
 
-      assert SplatViewer.engine_path() == "/vendor/pc.mjs"
+      html =
+        render_component(&SplatViewer.Components.splat_viewer/1,
+          src: "/a.sog"
+        )
+
+      assert html =~ ~s(data-engine-url="/vendor/pc.mjs")
+    end
+
+    test "the default reaches the element too" do
+      html =
+        render_component(&SplatViewer.Components.splat_viewer/1,
+          src: "/a.sog"
+        )
+
+      assert html =~ ~s(data-engine-url="/assets/playcanvas.mjs")
+    end
+
+    test "a per-element override wins over the config" do
+      Application.put_env(:splat_viewer, :engine_path, "/vendor/pc.mjs")
+      on_exit(fn -> Application.delete_env(:splat_viewer, :engine_path) end)
+
+      html =
+        render_component(&SplatViewer.Components.splat_viewer/1,
+          src: "/a.sog",
+          engine_url: "/special/pc.mjs"
+        )
+
+      assert html =~ ~s(data-engine-url="/special/pc.mjs")
     end
   end
 end

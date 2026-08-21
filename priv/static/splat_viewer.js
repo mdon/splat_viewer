@@ -30,22 +30,26 @@
 
 const DEFAULT_ENGINE_URL = "/assets/playcanvas.mjs";
 
-// Resolved once and shared: two viewers on a page must not each fetch the
-// engine, and the import must not be retried on every mount if it fails.
-let enginePromise = null;
+// Keyed by URL. Sharing one promise across every viewer meant a second one
+// pointed at a different engine silently received the first one's — and
+// reported itself ready, having never fetched what it was told to.
+const engines = new Map();
 
 function loadEngine(url) {
-  if (!enginePromise) {
-    enginePromise = import(/* @vite-ignore */ url).catch((error) => {
-      // Cleared so a later mount can try again — a failure here is usually a
-      // wrong path, and leaving it cached means fixing the path still shows
-      // the old error until a full reload.
-      enginePromise = null;
-      throw error;
-    });
+  if (!engines.has(url)) {
+    engines.set(
+      url,
+      import(/* @vite-ignore */ url).catch((error) => {
+        // Dropped so a later mount can try again — a failure here is usually
+        // a wrong path, and leaving it cached means correcting the path still
+        // shows the old error until a full reload.
+        engines.delete(url);
+        throw error;
+      })
+    );
   }
 
-  return enginePromise;
+  return engines.get(url);
 }
 
 /** Reads a `data-` attribute as a boolean, defaulting when absent. */
@@ -59,6 +63,34 @@ function boolAttr(el, name, fallback) {
 function numAttr(el, name, fallback) {
   const value = parseFloat(el.dataset[name]);
   return Number.isFinite(value) ? value : fallback;
+}
+
+// `pc.Color#fromString` is `parseInt(hex.replace("#","0x"), 16)`, so a
+// three-digit hex renders as an unrelated colour and a named colour renders
+// as black — silently, in both cases. Shorthand is expanded here and anything
+// the engine cannot read falls back to the default rather than to blue.
+function parseColour(pc, value) {
+  const colour = new pc.Color();
+  const expanded = expandHex(value);
+
+  if (expanded) {
+    colour.fromString(expanded);
+  } else {
+    colour.fromString("#111318");
+  }
+
+  return colour;
+}
+
+function expandHex(value) {
+  if (typeof value !== "string") return null;
+
+  const hex = value.trim();
+  if (!/^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(hex)) return null;
+  if (hex.length === 7 || hex.length === 9) return hex;
+
+  // #rgb -> #rrggbb, #rgba -> #rrggbbaa
+  return "#" + hex.slice(1).split("").map((c) => c + c).join("");
 }
 
 function parseCamera(el) {
@@ -76,7 +108,11 @@ function parseCamera(el) {
 
 const SplatViewer = {
   mounted() {
-    this.disposed = false;
+    // A monotonically increasing token rather than a boolean. `updated()` has
+    // to tear down and rebuild, and with a flag it cleared the very thing the
+    // old build's in-flight `await`s were watching — so the stale build kept
+    // going, overwriting the new one's observers and canvas.
+    this.build_token = 0;
     this.el.dataset.splatState = "loading";
     this.start();
   },
@@ -89,19 +125,20 @@ const SplatViewer = {
   // the hook. Only src is worth acting on — the others are read at build time
   // and changing them would mean rebuilding the scene anyway.
   updated() {
-    if (this.disposed) return;
-
     const src = this.el.dataset.src;
+
     if (src && src !== this.currentSrc) {
       this.dispose();
-      this.disposed = false;
       this.start();
     }
   },
 
   async start() {
     const el = this.el;
+    const token = ++this.build_token;
+
     this.currentSrc = el.dataset.src;
+    el.dataset.splatState = "loading";
 
     const options = {
       src: el.dataset.src,
@@ -119,19 +156,21 @@ const SplatViewer = {
     try {
       const pc = await loadEngine(engineUrl);
 
-      // The hook can be destroyed while the engine is still downloading. Every
-      // await below is a place the element may already be gone, and building
-      // a renderer into a detached node leaks it with nothing left to call
-      // destroyed().
-      if (this.disposed) return;
+      // The hook can be destroyed, or asked to rebuild, while the engine is
+      // still downloading. Every await below is a place this build may have
+      // been superseded, and building a renderer into a detached node leaks
+      // it with nothing left to call destroyed().
+      if (token !== this.build_token) return;
 
-      await this.build(pc, options);
+      await this.build(pc, options, token);
     } catch (error) {
-      this.fail(error);
+      // A rejection arriving after teardown must not write state onto an
+      // element that is no longer ours.
+      if (token === this.build_token) this.fail(error);
     }
   },
 
-  async build(pc, options) {
+  async build(pc, options, token) {
     const canvas = document.createElement("canvas");
     canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;";
     this.canvas = canvas;
@@ -147,41 +186,71 @@ const SplatViewer = {
     };
 
     this.onContextRestored = () => {
+      // Only from context-lost: an error state is not something a restored
+      // context fixes, and claiming otherwise hides it.
+      if (this.el.dataset.splatState !== "context-lost") return;
+
       this.el.dataset.splatState = "ready";
       this.setStatus(null);
-      this.startLoop();
+      // updateRunning, not startLoop — the element may still be scrolled out
+      // of view, and resuming there burns a battery on nothing.
+      this.updateRunning();
     };
 
     canvas.addEventListener("webglcontextlost", this.onContextLost, false);
     canvas.addEventListener("webglcontextrestored", this.onContextRestored, false);
 
     const app = new pc.AppBase(canvas);
-    this.app = app;
 
     const device = await pc.createGraphicsDevice(canvas, {
       deviceTypes: ["webgpu", "webgl2"],
       antialias: false,
     });
 
-    if (this.disposed) {
+    if (token !== this.build_token) {
       device.destroy();
       return;
     }
 
-    const options_ = new pc.AppOptions();
-    options_.graphicsDevice = device;
-    options_.componentSystems = [pc.GSplatComponentSystem, pc.CameraComponentSystem];
-    options_.resourceHandlers = [pc.GSplatHandler];
-    app.init(options_);
+    // Without a working WebGL2 or WebGPU device, createGraphicsDevice falls
+    // back to a null device that renders nothing and reports no error — so
+    // the viewer would sit at "ready" showing an empty box, which is the
+    // failure this file exists to avoid.
+    if (device.deviceType === "null" || device.isNull) {
+      device.destroy();
+      throw new Error("this browser has neither WebGL2 nor WebGPU");
+    }
+
+    const appOptions = new pc.AppOptions();
+    appOptions.graphicsDevice = device;
+    appOptions.componentSystems = [pc.GSplatComponentSystem, pc.CameraComponentSystem];
+    appOptions.resourceHandlers = [pc.GSplatHandler];
+    app.init(appOptions);
+
+    // Assigned only after init(). AppBase#destroy() reads
+    // this.graphicsDevice.canvas straight away, so an app stored before init
+    // throws from dispose() — and the throw aborts the rest of the teardown,
+    // leaking the canvas it never got to remove.
+    this.app = app;
 
     app.setCanvasFillMode(pc.FILLMODE_NONE);
     app.setCanvasResolution(pc.RESOLUTION_AUTO);
 
+    // The engine owns the ratio. Writing a DPR-multiplied size into
+    // resizeCanvas instead sets the canvas's *CSS* size to the backing-store
+    // number, so on any HiDPI screen the element overflows its own container
+    // and the visitor sees a cropped corner of the scene.
+    device.maxPixelRatio = options.dprCap;
     this.applySize(options.dprCap);
 
-    const camera = new pc.Entity("camera");
+    // The app must be named explicitly. `new pc.Entity(name)` falls back to a
+    // module-global set by the most recent AppBase constructor, so two viewers
+    // mounting in the same tick give the first one's entities to the second
+    // one's app — and addComponent then returns null against systems that do
+    // not exist yet.
+    const camera = new pc.Entity("camera", app);
     camera.addComponent("camera", {
-      clearColor: new pc.Color().fromString(options.background),
+      clearColor: parseColour(pc, options.background),
       fov: options.camera?.fov ?? 50,
       toneMapping: pc.TONEMAP_ACES,
     });
@@ -200,9 +269,9 @@ const SplatViewer = {
     app.assets.load(asset);
     await loaded;
 
-    if (this.disposed) return;
+    if (token !== this.build_token) return;
 
-    const entity = new pc.Entity("splat");
+    const entity = new pc.Entity("splat", app);
     entity.addComponent("gsplat", { asset });
     app.root.addChild(entity);
     this.entity = entity;
@@ -230,9 +299,17 @@ const SplatViewer = {
       return;
     }
 
-    const aabb = this.entity.gsplat?.instance?.meshInstance?.aabb;
+    // `gsplat.instance` is null whenever the component is in unified mode,
+    // which is the default in PlayCanvas 2.x — so reaching through it always
+    // gave undefined, and this fallback silently framed the origin at radius
+    // one no matter where the scene actually was.
+    const aabb =
+      this.entity.gsplat?.customAabb ||
+      this.asset?.resource?.aabb ||
+      this.entity.gsplat?.instance?.meshInstance?.aabb;
+
     const centre = aabb ? aabb.center : new pc.Vec3(0, 0, 0);
-    const radius = aabb ? aabb.halfExtents.length() : 1;
+    const radius = aabb ? Math.max(aabb.halfExtents.length(), 1e-6) : 1;
     const distance = Math.max(radius / Math.sin((camera.camera.fov * Math.PI) / 360), 1) * 1.25;
 
     camera.setPosition(centre.x + distance * 0.7, centre.y + radius * 0.35, centre.z + distance * 0.7);
@@ -248,6 +325,13 @@ const SplatViewer = {
     this.resizeObserver.observe(this.el);
 
     if (options.pauseOffscreen) {
+      // Assumed visible until the observer says otherwise. It fires on
+      // observe in a real browser, so this self-corrects within a frame — but
+      // leaving it undefined means anything routed through updateRunning()
+      // refuses to start until then, which is a scene that never appears.
+      this.visible = true;
+      this.tabVisible = document.visibilityState === "visible";
+
       this.intersectionObserver = new IntersectionObserver(
         (entries) => {
           this.visible = entries.some((entry) => entry.isIntersecting);
@@ -262,7 +346,6 @@ const SplatViewer = {
         this.updateRunning();
       };
       document.addEventListener("visibilitychange", this.onVisibility);
-      this.tabVisible = document.visibilityState === "visible";
     } else {
       this.visible = true;
       this.tabVisible = true;
@@ -329,6 +412,13 @@ const SplatViewer = {
 
     const position = camera.getPosition().clone().sub(this.orbitTarget);
     const radius = position.length();
+
+    // A camera sitting exactly on its target has no orbit to speak of, and
+    // dividing by zero here produces a NaN that `Math.min`/`Math.max` pass
+    // straight through — after which the camera is NaN forever and no further
+    // drag or zoom recovers it.
+    if (!(radius > 1e-9)) return;
+
     let azimuth = Math.atan2(position.x, position.z) - dx * 0.01;
     // Clamped short of the poles: exactly vertical makes lookAt's up vector
     // ambiguous and the view rolls unpredictably.
@@ -349,6 +439,8 @@ const SplatViewer = {
     if (!camera || !this.orbitTarget) return;
 
     const offset = camera.getPosition().clone().sub(this.orbitTarget);
+    if (!(offset.length() > 1e-9)) return;
+
     const distance = Math.min(1e6, Math.max(0.05, offset.length() * factor));
     offset.normalize().mulScalar(distance);
 
@@ -369,11 +461,29 @@ const SplatViewer = {
     // store is a WebGL error rather than an empty picture.
     const width = Math.max(1, Math.round(rect.width));
     const height = Math.max(1, Math.round(rect.height));
-    const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
 
-    this.canvas.width = Math.round(width * dpr);
-    this.canvas.height = Math.round(height * dpr);
-    this.app.resizeCanvas(this.canvas.width, this.canvas.height);
+    // Nothing to do, and doing it anyway is expensive: the engine writes
+    // canvas.width, which reallocates and clears the drawing buffer every
+    // time. A drag-resize fires this observer continuously.
+    if (this.cssWidth === width && this.cssHeight === height) return;
+
+    this.cssWidth = width;
+    this.cssHeight = height;
+
+    // **CSS pixels.** `AppBase#resizeCanvas` sets canvas.style.width/height,
+    // and multiplies by the device's own maxPixelRatio to get the backing
+    // store. Passing a DPR-multiplied number here sets the element's CSS size
+    // to the backing-store number instead — so on any HiDPI screen the canvas
+    // overflows a container with overflow:hidden and the visitor sees the
+    // top-left corner of the scene, upscaled.
+    if (this.app.graphicsDevice) {
+      this.app.graphicsDevice.maxPixelRatio = Math.min(
+        window.devicePixelRatio || 1,
+        dprCap
+      );
+    }
+
+    this.app.resizeCanvas(width, height);
   },
 
   startLoop() {
@@ -413,13 +523,19 @@ const SplatViewer = {
     }
   },
 
+  // Hidden, never removed. Removing it meant every later message — the
+  // context-lost notice, a failed rebuild — had nowhere to go, and
+  // phx-update="ignore" means LiveView will not put it back. The result was
+  // a silent grey box, which is the exact failure this is here to prevent.
   setStatus(text) {
     const status = this.el.querySelector("[data-splat-status]");
     if (!status) return;
 
     if (text === null) {
-      status.remove();
+      status.hidden = true;
+      status.textContent = "";
     } else {
+      status.hidden = false;
       status.textContent = text;
     }
   },
@@ -437,7 +553,8 @@ const SplatViewer = {
   },
 
   dispose() {
-    this.disposed = true;
+    // Bumped so any in-flight build sees itself superseded and stops.
+    this.build_token = (this.build_token || 0) + 1;
     this.stopLoop();
 
     this.resizeObserver?.disconnect();
@@ -465,12 +582,20 @@ const SplatViewer = {
     // Order matters: the asset holds GPU buffers that the app's registry owns,
     // so unloading it before destroying the app is what actually frees the
     // texture memory rather than orphaning it.
-    if (this.asset && this.app) {
-      this.app.assets.remove(this.asset);
-      this.asset.unload();
-    }
+    //
+    // Wrapped because a throw part way through teardown is worse than the
+    // thing it is reporting: it would skip removing the canvas, leaving the
+    // element it was mounted in holding a dead one.
+    try {
+      if (this.asset && this.app) {
+        this.app.assets.remove(this.asset);
+        this.asset.unload();
+      }
 
-    this.app?.destroy();
+      this.app?.destroy();
+    } catch (error) {
+      console.error("[SplatViewer] teardown", error);
+    }
 
     this.canvas?.remove();
 
@@ -480,6 +605,8 @@ const SplatViewer = {
     this.entity = null;
     this.camera = null;
     this.orbitTarget = null;
+    this.cssWidth = null;
+    this.cssHeight = null;
   },
 };
 

@@ -77,7 +77,7 @@ defmodule SplatViewer.Components do
 
   attr(:background, :string,
     default: "#111318",
-    doc: "CSS colour behind the splat, as a hex string"
+    doc: "hex colour behind the splat — #rgb, #rgba, #rrggbb or #rrggbbaa"
   )
 
   attr(:dpr_cap, :float,
@@ -99,6 +99,14 @@ defmodule SplatViewer.Components do
 
   attr(:class, :string, default: nil, doc: "classes for the container element")
 
+  attr(:engine_url, :string,
+    default: nil,
+    doc: """
+    Where to load the rendering engine from, overriding
+    `SplatViewer.engine_path/0` for this element.
+    """
+  )
+
   attr(:rest, :global)
 
   @spec splat_viewer(map()) :: Phoenix.LiveView.Rendered.t()
@@ -109,6 +117,8 @@ defmodule SplatViewer.Components do
       |> assign(:camera_json, encode_camera(assigns.camera))
       |> assign(:dpr_cap, validate_dpr_cap(assigns.dpr_cap))
       |> assign(:background, validate_background(assigns.background))
+      |> assign(:height, validate_height(assigns.height))
+      |> assign(:engine_url, assigns[:engine_url] || SplatViewer.engine_path())
 
     ~H"""
     <div
@@ -124,6 +134,7 @@ defmodule SplatViewer.Components do
       data-dpr-cap={to_string(@dpr_cap)}
       data-pause-offscreen={to_string(@pause_offscreen)}
       data-interactive={to_string(@interactive)}
+      data-engine-url={@engine_url}
       {@rest}
     >
       <div data-splat-status role="status" aria-live="polite">
@@ -157,23 +168,54 @@ defmodule SplatViewer.Components do
             "element occupies, which is blur rather than economy. Got #{inspect(cap)}"
   end
 
-  # Interpolated into a style attribute, so it has to be a colour and not an
-  # arbitrary string: `red; background-image: url(...)` would otherwise be a
-  # working injection through what looks like a harmless option.
-  @colour ~r/^(#[0-9a-fA-F]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\)|[a-zA-Z]+)$/
+  # Hex only, and deliberately narrower than CSS.
+  #
+  # The renderer reads this colour with `parseInt` on the hex digits, so a
+  # named colour comes out black and `rgb(...)` comes out transparent —
+  # silently, in both cases. An earlier version accepted all three because
+  # they are valid CSS, which made the element's background and the rendered
+  # clear colour disagree without saying so.
+  #
+  # It also lands in a style attribute, so restricting it to hex removes any
+  # question of injection through what looks like a harmless option.
+  @colour ~r/^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
 
   defp validate_background(background) when is_binary(background) do
     if Regex.match?(@colour, background) do
       background
     else
       raise ArgumentError,
-            ":background must be a CSS colour — a hex value, an rgb()/hsl() function, or a " <>
-              "named colour. Got #{inspect(background)}"
+            ":background must be a hex colour — #rgb, #rgba, #rrggbb or #rrggbbaa. Named " <>
+              "colours and rgb()/hsl() are not accepted, because the renderer reads this " <>
+              "value as hex digits and would silently draw something else. " <>
+              "Got #{inspect(background)}"
     end
   end
 
   defp validate_background(other) do
     raise ArgumentError, ":background must be a string, got #{inspect(other)}"
+  end
+
+  # `:height` lands in the same style attribute as `:background`, so guarding
+  # only one of them left the other as the way in. HEEx escapes quotes, so
+  # neither was an XSS — but a CSS injection through a sizing option is still
+  # not worth leaving open.
+  @length ~r/^(\d+(\.\d+)?(px|rem|em|vh|vw|%|ch)|auto)$/
+
+  defp validate_height(height) when is_binary(height) do
+    trimmed = String.trim(height)
+
+    if Regex.match?(@length, trimmed) do
+      trimmed
+    else
+      raise ArgumentError,
+            ~s(:height must be a CSS length such as "480px", "60vh" or "auto". For anything ) <>
+              ~s(more elaborate use :class with an aspect-ratio utility. Got #{inspect(height)})
+    end
+  end
+
+  defp validate_height(other) do
+    raise ArgumentError, ":height must be a string, got #{inspect(other)}"
   end
 
   # Derived from the src so that two viewers on a page get different ids

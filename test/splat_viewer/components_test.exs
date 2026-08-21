@@ -138,24 +138,58 @@ defmodule SplatViewer.ComponentsTest do
   end
 
   describe "validation" do
-    # Interpolated into a style attribute, so an arbitrary string is an
-    # injection through what looks like a harmless option.
-    test "a background that is not a colour is refused" do
-      for bad <- [
-            "red; background-image: url(https://evil.example/x)",
-            "\" onload=\"alert(1)",
-            "url(javascript:alert(1))",
-            "}</style><script>alert(1)</script>"
-          ] do
-        assert_raise ArgumentError, ~r/must be a CSS colour/, fn ->
+    # The renderer reads this value as hex digits, so a named colour comes out
+    # black and rgb() comes out transparent — silently. Accepting them because
+    # they are valid CSS made the element's background and the rendered clear
+    # colour disagree with nothing said about it.
+    test "colours the renderer cannot read are refused, even though CSS accepts them" do
+      for bad <- ["black", "red", "rgb(10, 20, 30)", "rgba(0,0,0,0.5)", "hsl(0 0% 0%)", "inherit"] do
+        assert_raise ArgumentError, ~r/must be a hex colour/, fn ->
           markup(%{src: "/a.sog", background: bad})
         end
       end
     end
 
-    test "ordinary colours are accepted" do
-      for good <- ["#fff", "#111318", "#11131840", "rgb(10, 20, 30)", "rgba(0,0,0,0.5)", "black"] do
+    # It also lands in a style attribute, so restricting it to hex removes any
+    # question of injection through what looks like a harmless option.
+    test "a background that is not a colour at all is refused" do
+      for bad <- [
+            "#fff; background-image: url(https://evil.example/x)",
+            "\" onload=\"alert(1)",
+            "url(javascript:alert(1))",
+            "}</style><script>alert(1)</script>",
+            "#gggggg"
+          ] do
+        assert_raise ArgumentError, ~r/must be a hex colour/, fn ->
+          markup(%{src: "/a.sog", background: bad})
+        end
+      end
+    end
+
+    test "hex colours in every accepted length work" do
+      for good <- ["#fff", "#fffa", "#111318", "#11131840"] do
         assert markup(%{src: "/a.sog", background: good}) =~ good
+      end
+    end
+
+    # :height lands in the same style attribute, so guarding only :background
+    # left the other one as the way in.
+    test "a height that is not a length is refused" do
+      for bad <- [
+            "500px; background-image: url(https://evil.example/x)",
+            "expression(alert(1))",
+            "calc(100% - 10px)",
+            ""
+          ] do
+        assert_raise ArgumentError, ~r/must be a CSS length/, fn ->
+          markup(%{src: "/a.sog", height: bad})
+        end
+      end
+    end
+
+    test "ordinary lengths work" do
+      for good <- ["480px", "60vh", "100%", "30rem", "auto"] do
+        assert markup(%{src: "/a.sog", height: good}) |> attr("div", "style") =~ good
       end
     end
 
