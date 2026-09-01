@@ -330,6 +330,9 @@ globalThis.IntersectionObserver = class extends StubObserver {
   }
 };
 globalThis.performance = { now: () => Date.now() };
+globalThis.getComputedStyle = (el) => ({
+  borderRadius: (el.style && el.style.borderRadius) || "0px",
+});
 globalThis.CustomEvent = class {
   constructor(type, init = {}) {
     Object.assign(this, { type, ...init });
@@ -455,6 +458,25 @@ test("the canvas inherits the container's corner rounding", async () => {
     hook.canvas.style.cssText.includes("border-radius:inherit"),
     "canvas cssText must carry border-radius:inherit"
   );
+});
+
+// border-radius alone is not enough: Firefox promotes a large
+// continuously-rendering canvas to a compositor surface whose corners
+// ignore it (computed styles correct, paint square). Measured against a
+// six-variant probe: clip-path and opacity<1 do NOT de-promote; a trivial
+// opaque mask is the one property that does.
+test("a rounded container gets the de-promoting mask", async () => {
+  const hook = makeHook();
+  hook.el.style.borderRadius = "12px";
+  hook.mounted();
+  await settle();
+
+  assert.equal(hook.canvas.style.maskImage, "linear-gradient(#fff,#fff)");
+
+  const square = makeHook();
+  square.mounted();
+  await settle();
+  assert.ok(!square.canvas.style.maskImage, "no mask on a square container");
 });
 
 // Speed is per-element because 12°/s (an object on a turntable) sweeps an

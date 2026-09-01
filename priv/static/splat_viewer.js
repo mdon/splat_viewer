@@ -237,13 +237,32 @@ const SplatViewer = {
 
   async build(pc, options, token) {
     const canvas = document.createElement("canvas");
-    // border-radius:inherit — a composited canvas can paint over the
-    // container's radius clip, so corners that were rounded while loading
-    // turn sharp the moment the scene appears. It must live INSIDE this
-    // cssText: a first version set it on the line above, and the wholesale
-    // cssText assignment wiped it before anyone saw it.
+    // Corner rounding needs BOTH of these. border-radius:inherit covers the
+    // ordinary case (and must live inside this cssText — a first version
+    // set it as a property one line earlier and the wholesale assignment
+    // wiped it). The mask covers the case that survived that fix:
+    // Firefox/WebRender promotes a large-enough continuously-presenting
+    // canvas to a compositor surface drawn OUTSIDE the CSS clip tree, and
+    // its clips are axis-aligned rects — the radii are dropped. An idle
+    // canvas gets snapshotted back into the clipped tree (why loading
+    // states round and live renders go square), and small canvases stay
+    // under the promotion threshold (why probes kept rounding).
+    //
+    // Measured on Firefox/macOS with a six-variant probe in the promoted
+    // regime: clip-path does NOT help, opacity 0.999 does NOT help; a
+    // trivial full-opaque mask is the one property that forces the canvas
+    // back into normal compositing, where the border-radius then simply
+    // applies. The mask paints nothing itself — its only job is
+    // de-promotion — and is gated on the container actually being rounded
+    // so square viewers keep the fast overlay path.
     canvas.style.cssText =
       "position:absolute;inset:0;width:100%;height:100%;display:block;border-radius:inherit;";
+
+    const containerRadius = getComputedStyle(this.el).borderRadius;
+    if (containerRadius && containerRadius !== "0px") {
+      canvas.style.maskImage = "linear-gradient(#fff,#fff)";
+      canvas.style.webkitMaskImage = "linear-gradient(#fff,#fff)";
+    }
     this.canvas = canvas;
     this.el.appendChild(canvas);
 
