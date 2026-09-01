@@ -62,6 +62,23 @@ class StubElement extends StubEventTarget {
     return child;
   }
 
+  removeChild(child) {
+    this.children = this.children.filter((c) => c !== child);
+    if (child.parent === this) child.parent = null;
+    return child;
+  }
+
+  // Models the real thing far enough to matter: data-* attributes mirror
+  // into dataset, since querySelector here matches on dataset keys.
+  setAttribute(name, value) {
+    if (name.startsWith("data-")) {
+      const key = name
+        .slice(5)
+        .replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+      this.dataset[key] = value;
+    }
+  }
+
   remove() {
     if (this.parent) {
       this.parent.children = this.parent.children.filter((c) => c !== this);
@@ -406,6 +423,27 @@ const test = (name, fn) => tests.push([name, fn]);
 // state "ready", an empty box, no error anywhere (verified pixel-for-pixel
 // against apartment.sog, PlayCanvas 2.21.4). The outcome is only observable
 // with the real engine, so this pins the handler list that produced it.
+// Nothing is fetched until the visitor asks: no engine import, no asset
+// request, state "idle" with a visible button. The click starts the normal
+// build, and teardown while armed must not leave the listener behind.
+test("load=click defers everything until the button is pressed", async () => {
+  const hook = makeHook({ load: "click", loadLabel: "Load it (7 MB)" });
+  hook.mounted();
+  await settle();
+
+  assert.equal(hook.el.dataset.splatState, "idle");
+  const button = hook.loadButton;
+  assert.ok(button, "load button missing");
+  assert.equal(button.textContent, "Load it (7 MB)");
+  assert.equal(hook.app, undefined, "engine must not boot before the click");
+
+  for (const fn of button.listeners.get("click")) fn();
+  await settle();
+
+  assert.equal(hook.el.dataset.splatState, "ready");
+  assert.equal(hook.loadButton, null, "button must be gone after loading");
+});
+
 // Speed is per-element because 12°/s (an object on a turntable) sweeps an
 // interior scan's camera through a wall within seconds.
 test("autorotate speed comes from the element, defaulting to 12", async () => {

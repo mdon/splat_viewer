@@ -75,6 +75,19 @@ defmodule SplatViewer.Components do
     doc: "slowly orbit until the visitor interacts, then stop and stay stopped"
   )
 
+  attr(:load, :string,
+    default: "eager",
+    values: ~w(eager click),
+    doc:
+      "\"eager\" fetches on mount; \"click\" shows a load button first — " <>
+        "engine plus scan is easily ten megabytes of somebody's mobile data"
+  )
+
+  attr(:load_label, :string,
+    default: "Load 3D scan",
+    doc: "the click-to-load button's text; say the size here"
+  )
+
   attr(:autorotate_speed, :integer,
     default: 12,
     doc:
@@ -150,6 +163,8 @@ defmodule SplatViewer.Components do
       data-camera={@camera_json}
       data-autorotate={to_string(@autorotate)}
       data-autorotate-speed={to_string(@autorotate_speed)}
+      data-load={@load}
+      data-load-label={@load_label}
       data-background={@background}
       data-dpr-cap={to_string(@dpr_cap)}
       data-pause-offscreen={to_string(@pause_offscreen)}

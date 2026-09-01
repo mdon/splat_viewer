@@ -128,8 +128,52 @@ const SplatViewer = {
     // old build's in-flight `await`s were watching — so the stale build kept
     // going, overwriting the new one's observers and canvas.
     this.build_token = 0;
+
+    // data-load="click" waits for a deliberate tap before fetching anything
+    // — the engine plus a real scan is easily ten megabytes, which is not a
+    // decision to make for someone on mobile data.
+    if (this.el.dataset.load === "click") {
+      this.el.dataset.splatState = "idle";
+      this.armLoadButton();
+      return;
+    }
+
     this.el.dataset.splatState = "loading";
     this.start();
+  },
+
+  armLoadButton() {
+    this.setStatus(null);
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("data-splat-load", "");
+    button.textContent = this.el.dataset.loadLabel || "Load 3D scan";
+    // Present but unstyled-looking is a dead demo; opinionated inline
+    // styling keeps it visible on any host, and the data-splat-load
+    // attribute is the override point for hosts that want their own look.
+    button.style.cssText =
+      "position:absolute;inset:0;width:100%;height:100%;display:flex;" +
+      "align-items:center;justify-content:center;background:transparent;" +
+      "border:0;cursor:pointer;font:inherit;color:#cfd6e4;font-size:1rem;";
+
+    this.onLoadClick = () => {
+      this.disarmLoadButton();
+      this.el.dataset.splatState = "loading";
+      this.setStatus("Loading 3D scan…");
+      this.start();
+    };
+    button.addEventListener("click", this.onLoadClick);
+    this.loadButton = button;
+    this.el.appendChild(button);
+  },
+
+  disarmLoadButton() {
+    if (!this.loadButton) return;
+    this.loadButton.removeEventListener("click", this.onLoadClick);
+    if (this.loadButton.parentNode === this.el) this.el.removeChild(this.loadButton);
+    this.loadButton = null;
+    this.onLoadClick = null;
   },
 
   destroyed() {
@@ -193,6 +237,10 @@ const SplatViewer = {
 
   async build(pc, options, token) {
     const canvas = document.createElement("canvas");
+    // Inherit the container's corner rounding: a composited canvas can paint
+    // over the container's border-radius clip, so rounded corners that were
+    // visible while loading turn sharp the moment the scene appears.
+    canvas.style.borderRadius = "inherit";
     canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;";
     this.canvas = canvas;
     this.el.appendChild(canvas);
@@ -591,6 +639,7 @@ const SplatViewer = {
   },
 
   dispose() {
+    this.disarmLoadButton();
     // Bumped so any in-flight build sees itself superseded and stops.
     this.build_token = (this.build_token || 0) + 1;
     this.stopLoop();
