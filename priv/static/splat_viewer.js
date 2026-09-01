@@ -237,11 +237,13 @@ const SplatViewer = {
 
   async build(pc, options, token) {
     const canvas = document.createElement("canvas");
-    // Inherit the container's corner rounding: a composited canvas can paint
-    // over the container's border-radius clip, so rounded corners that were
-    // visible while loading turn sharp the moment the scene appears.
-    canvas.style.borderRadius = "inherit";
-    canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;";
+    // border-radius:inherit — a composited canvas can paint over the
+    // container's radius clip, so corners that were rounded while loading
+    // turn sharp the moment the scene appears. It must live INSIDE this
+    // cssText: a first version set it on the line above, and the wholesale
+    // cssText assignment wiped it before anyone saw it.
+    canvas.style.cssText =
+      "position:absolute;inset:0;width:100%;height:100%;display:block;border-radius:inherit;";
     this.canvas = canvas;
     this.el.appendChild(canvas);
 

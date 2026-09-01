@@ -444,6 +444,19 @@ test("load=click defers everything until the button is pressed", async () => {
   assert.equal(hook.loadButton, null, "button must be gone after loading");
 });
 
+// The radius must survive the wholesale cssText assignment that sizes the
+// canvas — a first fix set it as a property one line earlier and was wiped.
+test("the canvas inherits the container's corner rounding", async () => {
+  const hook = makeHook();
+  hook.mounted();
+  await settle();
+
+  assert.ok(
+    hook.canvas.style.cssText.includes("border-radius:inherit"),
+    "canvas cssText must carry border-radius:inherit"
+  );
+});
+
 // Speed is per-element because 12°/s (an object on a turntable) sweeps an
 // interior scan's camera through a wall within seconds.
 test("autorotate speed comes from the element, defaulting to 12", async () => {
