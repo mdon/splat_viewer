@@ -218,6 +218,7 @@ function makeEngine({ failLoad = false } = {}) {
       }
       init(options) {
         this.graphicsDevice = options.graphicsDevice;
+        this.initOptions = options;
         this.systemsReady = true;
       }
       setCanvasFillMode() {}
@@ -257,6 +258,7 @@ function makeEngine({ failLoad = false } = {}) {
     GSplatComponentSystem: class {},
     CameraComponentSystem: class {},
     GSplatHandler: class {},
+    TextureHandler: class {},
     Entity: StubEntity,
     Asset: StubAsset,
     Vec3,
@@ -397,6 +399,23 @@ async function reset() {
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
+
+// The list itself is the contract: a .sog stores its gaussians as WebP
+// images inside a zip, and against the real engine a missing TextureHandler
+// still fires the asset's "load" event and then renders nothing at all —
+// state "ready", an empty box, no error anywhere (verified pixel-for-pixel
+// against apartment.sog, PlayCanvas 2.21.4). The outcome is only observable
+// with the real engine, so this pins the handler list that produced it.
+test("the resource handlers include the texture handler a .sog decode needs", async () => {
+  const hook = makeHook();
+  hook.mounted();
+  await settle();
+
+  const pc = globalThis.__ENGINE__;
+  const handlers = hook.app.initOptions.resourceHandlers;
+  assert.ok(handlers.includes(pc.TextureHandler), "TextureHandler missing");
+  assert.ok(handlers.includes(pc.GSplatHandler), "GSplatHandler missing");
+});
 
 test("mounting builds a canvas and reaches the ready state", async () => {
   const hook = makeHook();

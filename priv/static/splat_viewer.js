@@ -251,7 +251,13 @@ const SplatViewer = {
     const appOptions = new pc.AppOptions();
     appOptions.graphicsDevice = device;
     appOptions.componentSystems = [pc.GSplatComponentSystem, pc.CameraComponentSystem];
-    appOptions.resourceHandlers = [pc.GSplatHandler];
+    // TextureHandler is not optional: a .sog stores its gaussian data as
+    // WebP images inside a zip, and without the handler the asset still
+    // fires "load" (a GSplatSogResource exists) and then renders NOTHING —
+    // no error, no rejected promise, state "ready", an empty box. Verified
+    // pixel-for-pixel against apartment.sog. A .ply never touches textures,
+    // which is why a ply-only test suite cannot see this.
+    appOptions.resourceHandlers = [pc.TextureHandler, pc.GSplatHandler];
     app.init(appOptions);
 
     // Assigned only after init(). AppBase#destroy() reads
