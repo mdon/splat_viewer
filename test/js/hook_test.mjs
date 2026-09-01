@@ -406,6 +406,20 @@ const test = (name, fn) => tests.push([name, fn]);
 // state "ready", an empty box, no error anywhere (verified pixel-for-pixel
 // against apartment.sog, PlayCanvas 2.21.4). The outcome is only observable
 // with the real engine, so this pins the handler list that produced it.
+// Speed is per-element because 12°/s (an object on a turntable) sweeps an
+// interior scan's camera through a wall within seconds.
+test("autorotate speed comes from the element, defaulting to 12", async () => {
+  const hook = makeHook({ autorotate: "true", autorotateSpeed: "4" });
+  hook.mounted();
+  await settle();
+  assert.equal(hook.autorotateSpeed, 4);
+
+  const plain = makeHook({ autorotate: "true" });
+  plain.mounted();
+  await settle();
+  assert.equal(plain.autorotateSpeed, 12);
+});
+
 test("the resource handlers include the texture handler a .sog decode needs", async () => {
   const hook = makeHook();
   hook.mounted();

@@ -159,6 +159,10 @@ const SplatViewer = {
       src: el.dataset.src,
       camera: parseCamera(el),
       autorotate: boolAttr(el, "autorotate", false),
+      // Degrees per second. The default suits an object on a turntable; an
+      // interior wants something far gentler — at 12 an inside-the-room
+      // orbit reads as a pan, not an ambience.
+      autorotateSpeed: numAttr(el, "autorotateSpeed", 12),
       background: el.dataset.background || "#111318",
       dprCap: numAttr(el, "dprCap", 2),
       pauseOffscreen: boolAttr(el, "pauseOffscreen", true),
@@ -386,6 +390,7 @@ const SplatViewer = {
 
     if (options.autorotate) {
       this.autorotate = true;
+      this.autorotateSpeed = options.autorotateSpeed;
       // Stopping on first interaction rather than resuming after a delay: a
       // scene that starts moving again while someone is reading it is worse
       // than one that stays where they left it.
@@ -531,7 +536,7 @@ const SplatViewer = {
       const dt = Math.min((now - last) / 1000, 0.1);
       last = now;
 
-      if (this.autorotate) this.orbit(-12 * dt, 0);
+      if (this.autorotate) this.orbit(-this.autorotateSpeed * dt, 0);
       this.app.render();
 
       this.rafId = requestAnimationFrame(frame);

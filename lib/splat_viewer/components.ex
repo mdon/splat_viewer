@@ -75,6 +75,13 @@ defmodule SplatViewer.Components do
     doc: "slowly orbit until the visitor interacts, then stop and stay stopped"
   )
 
+  attr(:autorotate_speed, :integer,
+    default: 12,
+    doc:
+      "orbit speed in degrees per second. The default suits an object on a " <>
+        "turntable; an interior scan wants 3-5 or the orbit reads as a pan"
+  )
+
   attr(:background, :string,
     default: "#111318",
     doc: "hex colour behind the splat — #rgb, #rgba, #rrggbb or #rrggbbaa"
@@ -142,6 +149,7 @@ defmodule SplatViewer.Components do
       data-src={@src}
       data-camera={@camera_json}
       data-autorotate={to_string(@autorotate)}
+      data-autorotate-speed={to_string(@autorotate_speed)}
       data-background={@background}
       data-dpr-cap={to_string(@dpr_cap)}
       data-pause-offscreen={to_string(@pause_offscreen)}
