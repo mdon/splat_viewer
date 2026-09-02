@@ -254,7 +254,9 @@ const SplatViewer = {
     // back into normal compositing, where the border-radius then simply
     // applies. The mask paints nothing itself — its only job is
     // de-promotion — and is gated on the container actually being rounded
-    // so square viewers keep the fast overlay path.
+    // so square viewers keep the fast overlay path. Reported upstream as
+    // https://bugzilla.mozilla.org/show_bug.cgi?id=2068303 — revisit this
+    // workaround when that bug is RESOLVED FIXED.
     canvas.style.cssText =
       "position:absolute;inset:0;width:100%;height:100%;display:block;border-radius:inherit;";
 
