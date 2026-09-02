@@ -88,6 +88,15 @@ defmodule SplatViewer.Components do
     doc: "the click-to-load button's text; say the size here"
   )
 
+  attr(:camera_mode, :string,
+    default: "orbit",
+    values: ~w(orbit look),
+    doc:
+      "\"orbit\" circles the camera around the target (inspecting an object); " <>
+        "\"look\" is first-person — drag turns the camera in place, wheel walks " <>
+        "(standing inside a scanned room)"
+  )
+
   attr(:autorotate_speed, :integer,
     default: 12,
     doc:
@@ -163,6 +172,7 @@ defmodule SplatViewer.Components do
       data-camera={@camera_json}
       data-autorotate={to_string(@autorotate)}
       data-autorotate-speed={to_string(@autorotate_speed)}
+      data-camera-mode={@camera_mode}
       data-load={@load}
       data-load-label={@load_label}
       data-background={@background}

@@ -153,6 +153,13 @@ class Vec3 {
   mulScalar(s) {
     return Object.assign(this, { x: this.x * s, y: this.y * s, z: this.z * s });
   }
+  // Mutating, returning this — the real pc.Vec3 semantics.
+  set(x, y, z) {
+    return Object.assign(this, { x, y, z });
+  }
+  add(v) {
+    return Object.assign(this, { x: this.x + v.x, y: this.y + v.y, z: this.z + v.z });
+  }
 }
 
 // Set by the AppBase constructor, exactly as the real engine does, so that
@@ -477,6 +484,28 @@ test("a rounded container gets the de-promoting mask", async () => {
   square.mounted();
   await settle();
   assert.ok(!square.canvas.style.maskImage, "no mask on a square container");
+});
+
+// look mode is orbit's dual: dragging turns the camera in place. The
+// camera must not move, the view direction must — and the pointer leads it
+// (drag right = look right), which is the whole point: orbiting around a
+// close-forward pivot pans the view opposite the drag.
+test("look mode turns in place, pointer leading the view", async () => {
+  const hook = makeHook({
+    cameraMode: "look",
+    camera: JSON.stringify({ position: [0, 0, 0], target: [0, 0, 1], fov: 50 }),
+  });
+  hook.mounted();
+  await settle();
+
+  const before = hook.camera.getPosition().clone();
+  hook.rotateBy(40, 0); // drag right
+  assert.deepEqual(hook.camera.getPosition(), before, "camera must not move");
+  assert.ok(hook.orbitTarget.x < 0, "drag right must look right (forward +z, right is -x)");
+
+  // wheel walks instead of zooming: position moves along the view direction
+  hook.zoom(0.9);
+  assert.notDeepEqual(hook.camera.getPosition(), before, "wheel must walk the camera");
 });
 
 // Speed is per-element because 12°/s (an object on a turntable) sweeps an

@@ -203,6 +203,12 @@ const SplatViewer = {
       src: el.dataset.src,
       camera: parseCamera(el),
       autorotate: boolAttr(el, "autorotate", false),
+      // "orbit" circles the camera around the target — right for inspecting
+      // an object. "look" is first-person: dragging turns the camera in
+      // place (the pointer leads the view) and the wheel walks forward or
+      // back — right for standing inside a scanned room, where orbiting
+      // around a pivot pans the view opposite to the drag.
+      cameraMode: el.dataset.cameraMode === "look" ? "look" : "orbit",
       // Degrees per second. The default suits an object on a turntable; an
       // interior wants something far gentler — at 12 an inside-the-room
       // orbit reads as a pan, not an ambience.
@@ -459,6 +465,8 @@ const SplatViewer = {
       this.tabVisible = true;
     }
 
+    this.cameraMode = options.cameraMode;
+
     if (options.autorotate) {
       this.autorotate = true;
       this.autorotateSpeed = options.autorotateSpeed;
@@ -494,7 +502,7 @@ const SplatViewer = {
 
     this.onPointerMove = (event) => {
       if (!dragging) return;
-      this.orbit((event.clientX - lastX) * 0.3, (event.clientY - lastY) * 0.3);
+      this.rotateBy((event.clientX - lastX) * 0.3, (event.clientY - lastY) * 0.3);
       lastX = event.clientX;
       lastY = event.clientY;
     };
@@ -543,9 +551,56 @@ const SplatViewer = {
     camera.lookAt(this.orbitTarget);
   },
 
+  // orbit's dual: the target rotates around the camera, so dragging turns
+  // the view in place and the pointer leads it — drag right, look right.
+  // Same degenerate-camera guards as orbit, for the same reasons.
+  look(dx, dy) {
+    const camera = this.camera;
+    if (!camera || !this.orbitTarget) return;
+
+    const position = camera.getPosition();
+    const dir = this.orbitTarget.clone().sub(position);
+    const radius = dir.length();
+
+    if (!(radius > 1e-9)) return;
+
+    const azimuth = Math.atan2(dir.x, dir.z) - dx * 0.005;
+    let elevation = Math.asin(Math.min(1, Math.max(-1, dir.y / radius))) - dy * 0.005;
+    elevation = Math.min(1.5, Math.max(-1.5, elevation));
+
+    const horizontal = radius * Math.cos(elevation);
+    this.orbitTarget.set(
+      position.x + horizontal * Math.sin(azimuth),
+      position.y + radius * Math.sin(elevation),
+      position.z + horizontal * Math.cos(azimuth)
+    );
+    camera.lookAt(this.orbitTarget);
+  },
+
+  rotateBy(dx, dy) {
+    if (this.cameraMode === "look") {
+      this.look(dx, dy);
+    } else {
+      this.orbit(dx, dy);
+    }
+  },
+
   zoom(factor) {
     const camera = this.camera;
     if (!camera || !this.orbitTarget) return;
+
+    if (this.cameraMode === "look") {
+      // Walking, not zooming: step the camera (and its target with it)
+      // along the view direction. factor < 1 is wheel-forward.
+      const dir = this.orbitTarget.clone().sub(camera.getPosition());
+      if (!(dir.length() > 1e-9)) return;
+      dir.normalize().mulScalar((1 - factor) * 5);
+      const position = camera.getPosition();
+      camera.setPosition(position.x + dir.x, position.y + dir.y, position.z + dir.z);
+      this.orbitTarget.add(dir);
+      camera.lookAt(this.orbitTarget);
+      return;
+    }
 
     const offset = camera.getPosition().clone().sub(this.orbitTarget);
     if (!(offset.length() > 1e-9)) return;
@@ -607,7 +662,7 @@ const SplatViewer = {
       const dt = Math.min((now - last) / 1000, 0.1);
       last = now;
 
-      if (this.autorotate) this.orbit(-this.autorotateSpeed * dt, 0);
+      if (this.autorotate) this.rotateBy(-this.autorotateSpeed * dt, 0);
       this.app.render();
 
       this.rafId = requestAnimationFrame(frame);

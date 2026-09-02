@@ -94,7 +94,9 @@ defmodule SplatViewer.ComponentsTest do
 
   describe "the camera" do
     test "is absent when not given" do
-      refute markup(%{src: "/a.sog"}) =~ "data-camera"
+      # "data-camera=" with the equals sign — data-camera-mode always renders
+      # and would otherwise substring-match.
+      refute markup(%{src: "/a.sog"}) =~ "data-camera="
     end
 
     test "a struct is serialised as JSON" do
