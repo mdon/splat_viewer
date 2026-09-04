@@ -65,8 +65,9 @@ Per element with `data-engine-url`, or globally with
 ## Feed it a `.sog`
 
 `.ply` is what a splat trainer emits, and it is enormous — a captured room is
-commonly a hundred megabytes or more. `.sog` is the compressed delivery format,
-roughly **45× smaller**, and it is what
+commonly a hundred megabytes or more. `.sog` is the compressed delivery format —
+**typically 15–20× smaller** per its own spec (lossy by design: values are
+quantized, then stored in lossless WebP) — and it is what
 [`splat_tools`](https://hex.pm/packages/splat_tools) produces:
 
 ```elixir
