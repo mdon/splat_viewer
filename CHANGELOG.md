@@ -4,6 +4,45 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-09-05
+
+### Fixed
+
+- **`.sog` files render.** A `.sog` stores its gaussians as WebP images inside
+  a zip, and the hook registered only `GSplatHandler` — the asset still fired
+  "load", the state went "ready", and the box stayed empty with no error
+  anywhere. `TextureHandler` is now registered alongside it. A `.ply` never
+  touched textures, which is why the ply-based suite could not see this.
+- **Rounded corners survive rendering in Firefox on macOS.** A large,
+  continuously presenting WebGL canvas gets promoted to a compositor surface
+  whose clips are axis-aligned rectangles, so an ancestor's `border-radius`
+  is dropped (computed styles all correct, paint square). Measured against a
+  six-variant probe: `clip-path` and `opacity` do not help; a trivial opaque
+  `mask-image` forces the canvas back into normal compositing. Applied
+  automatically when the container is rounded; reported upstream as
+  [Mozilla bug 2068303](https://bugzilla.mozilla.org/show_bug.cgi?id=2068303).
+- The created canvas inherits the container's `border-radius`; a first fix
+  set it as a property one line before a wholesale `cssText` assignment wiped
+  it.
+
+### Added
+
+- **`camera_mode="look"`** — first-person interaction: dragging turns the
+  camera in place (the pointer leads the view) and the wheel walks forward
+  and back. Orbit stays the default; look mode is for standing inside a
+  scanned room, where orbiting around a close pivot pans the view opposite
+  to the drag.
+- **`load="click"`** — nothing is fetched (not even the engine) until the
+  visitor presses a button; `load_label` sets its text. Engine plus scan is
+  easily ten megabytes of somebody's mobile data.
+- **`autorotate_speed`** in degrees per second (default 12). An interior
+  wants 4–6; 12 sweeps through a wall within seconds.
+
+### Documented
+
+- SOG compression stated per its spec: typically 15–20× and lossy by
+  design, not the 45× previously claimed.
+
 ## [0.1.1] - 2026-08-21
 
 ### Fixed
