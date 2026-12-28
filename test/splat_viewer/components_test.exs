@@ -104,7 +104,7 @@ defmodule SplatViewer.ComponentsTest do
 
       json = markup(%{src: "/a.sog", camera: camera}) |> attr("div", "data-camera")
 
-      assert Jason.decode!(json) == %{
+      assert JSON.decode!(json) == %{
                "position" => [2, 1, -2],
                "target" => [0, 0, 0],
                "fov" => 60
@@ -118,8 +118,8 @@ defmodule SplatViewer.ComponentsTest do
 
       json = markup(%{src: "/a.sog", camera: camera}) |> attr("div", "data-camera")
 
-      assert Jason.decode!(json)["position"] == [1, 2, 3]
-      assert Jason.decode!(json)["fov"] == 50.0
+      assert JSON.decode!(json)["position"] == [1, 2, 3]
+      assert JSON.decode!(json)["fov"] == 50.0
     end
 
     # A bad camera caught in JavaScript is a console warning nobody sees, on a

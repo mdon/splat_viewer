@@ -60,7 +60,6 @@ defmodule SplatViewer.MixProject do
   defp deps do
     [
       {:phoenix_live_view, "~> 1.0"},
-      {:jason, "~> 1.4"},
       {:floki, "~> 0.36", only: :test},
       {:ex_doc, "~> 0.34", only: :dev, runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},

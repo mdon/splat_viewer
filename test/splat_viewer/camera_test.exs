@@ -97,7 +97,7 @@ defmodule SplatViewer.CameraTest do
     test "produces the shape the hook reads" do
       camera = Camera.new!(%{position: [2.5, 1.0, -2.5], target: [0, 1, 0], fov: 60})
 
-      assert Jason.decode!(Camera.to_json(camera)) == %{
+      assert JSON.decode!(Camera.to_json(camera)) == %{
                "position" => [2.5, 1.0, -2.5],
                "target" => [0, 1, 0],
                "fov" => 60
@@ -107,7 +107,7 @@ defmodule SplatViewer.CameraTest do
     test "round-trips through JSON" do
       camera = Camera.new!(%{position: [1, 2, 3], target: [4, 5, 6], fov: 42})
 
-      assert {:ok, decoded} = camera |> Camera.to_json() |> Jason.decode!() |> Camera.new()
+      assert {:ok, decoded} = camera |> Camera.to_json() |> JSON.decode!() |> Camera.new()
       assert decoded == camera
     end
   end

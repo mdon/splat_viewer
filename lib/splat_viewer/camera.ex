@@ -117,12 +117,12 @@ defmodule SplatViewer.Camera do
   Renders a camera as the JSON the browser hook reads.
 
       iex> camera = SplatViewer.Camera.new!(%{position: [2, 1, -2], target: [0, 0, 0]})
-      iex> camera |> SplatViewer.Camera.to_json() |> Jason.decode!()
+      iex> camera |> SplatViewer.Camera.to_json() |> JSON.decode!()
       %{"fov" => 50.0, "position" => [2, 1, -2], "target" => [0, 0, 0]}
   """
   @spec to_json(t()) :: String.t()
   def to_json(%__MODULE__{} = camera) do
-    Jason.encode!(%{
+    JSON.encode!(%{
       position: Tuple.to_list(camera.position),
       target: Tuple.to_list(camera.target),
       fov: camera.fov
