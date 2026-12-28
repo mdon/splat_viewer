@@ -79,7 +79,7 @@ defmodule SplatViewer.Components do
     default: "eager",
     values: ~w(eager click),
     doc:
-      "\"eager\" fetches on mount; \"click\" shows a load button first — " <>
+      ~s("eager" fetches on mount; "click" shows a load button first — ) <>
         "engine plus scan is easily ten megabytes of somebody's mobile data"
   )
 
